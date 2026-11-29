@@ -19,26 +19,41 @@ BarWidget {
   id: root
   moduleName: "io.github.ztrek7.system-metrics"
 
+  readonly property var defaultItems: ["cpu", "mem", "gpu", "gpumem", "down", "up", "ping"]
+
+  function finiteSetting(name, fallback) {
+    var raw = setting(name, fallback)
+    if (typeof raw === "boolean" || (typeof raw === "string" && raw.trim() === "")) return fallback
+    var n = Number(raw)
+    return isFinite(n) ? n : fallback
+  }
+
   // Metrics to show, in bar order. Drop entries to hide them.
-  readonly property var items: setting("items", ["cpu", "mem", "gpu", "gpumem", "down", "up", "ping"])
-  readonly property int intervalMs: Math.max(500, setting("interval", 2) * 1000)
+  readonly property var items: {
+    var raw = setting("items", defaultItems)
+    return Array.isArray(raw) ? raw : defaultItems
+  }
+  readonly property int intervalMs: Math.max(500, Math.round(finiteSetting("interval", 2) * 1000))
   // Percentage at or above which a reading is painted in the bar's urgent
   // color. Rates have no natural ceiling, so they never alert.
-  readonly property real alertPercent: setting("alertPercent", 90)
+  readonly property real alertPercent: finiteSetting("alertPercent", 90)
   // Pin the widget to one interface instead of following the default route.
-  readonly property string configuredInterface: setting("interface", "")
+  readonly property string configuredInterface: String(setting("interface", "")).trim()
 
   // What the latency cell measures the path to. "dns" discovers the system
   // DNS server; "gateway" probes the router instead. This is ICMP latency.
   // Probed on its own slower timer: a round trip is not a counter to be read,
   // it is traffic, and one every couple of seconds is more than a glanceable
   // number needs.
-  readonly property string latencyTarget: setting("latencyTarget", "dns")
+  readonly property string latencyTarget: {
+    var target = String(setting("latencyTarget", "dns")).trim()
+    return target !== "" ? target : "dns"
+  }
   readonly property bool latencyEnabled: items.some(function (item) {
     return ["ping", "latency"].indexOf(String(item).toLowerCase()) !== -1
   })
-  readonly property int latencyIntervalMs: Math.max(1000, setting("latencyInterval", 5) * 1000)
-  readonly property real latencyAlertMs: setting("latencyAlertMs", 150)
+  readonly property int latencyIntervalMs: Math.max(1000, Math.round(finiteSetting("latencyInterval", 5) * 1000))
+  readonly property real latencyAlertMs: finiteSetting("latencyAlertMs", 150)
 
   // Previous sample, held to difference against. -1 marks "no sample yet",
   // which is what keeps the first tick from reporting a rate equal to the
@@ -55,18 +70,27 @@ BarWidget {
   property real memUsedKb: 0
   property real memTotalKb: 0
   property real gpuPercent: -1
-  property real gpuMemUsedMb: 0
+  property real gpuMemUsedMb: -1
   property real gpuMemTotalMb: 0
   property real rxRate: -1
   property real txRate: -1
   // Milliseconds, or -1 for "no answer" — which covers an unreachable target
   // and a link that is down, and reads the same way on the bar either way.
   property real latencyMs: -1
+  property int latencyGeneration: 0
+  property bool latencyStale: false
   property string activeInterface: ""
   // Whether this machine has a GPU sample.sh can read at all. Until the first
   // sample lands the GPU cells are laid out optimistically, so the bar does
   // not visibly shuffle a moment after login on the machines that do have one.
   property bool gpuPresent: true
+
+  onLatencyTargetChanged: {
+    latencyGeneration++
+    latencyMs = -1
+    if (latencyProbe.running) latencyStale = true
+    else probeLatency()
+  }
 
   function refresh() {
     if (!sampler.running) sampler.running = true
@@ -93,48 +117,58 @@ BarWidget {
     var clock = Number(f[9])
     var iface = f[10] === "-" ? "" : f[10]
 
-    memTotalKb = memTotal
-    memUsedKb = Math.max(0, memTotal - memAvail)
-    memPercent = memTotal > 0 ? (memUsedKb / memTotal) * 100 : -1
+    if (isFinite(memTotal) && isFinite(memAvail) && memTotal > 0) {
+      memTotalKb = memTotal
+      memUsedKb = Math.max(0, memTotal - memAvail)
+      memPercent = (memUsedKb / memTotal) * 100
+    } else {
+      memTotalKb = 0
+      memUsedKb = 0
+      memPercent = -1
+    }
 
-    gpuPresent = gpuUtil >= 0
+    gpuPresent = isFinite(gpuUtil) && gpuUtil >= 0
     gpuPercent = gpuPresent ? gpuUtil : -1
-    gpuMemUsedMb = gpuUsed
-    gpuMemTotalMb = gpuTotal
+    gpuMemUsedMb = gpuPresent && isFinite(gpuUsed) && gpuUsed >= 0 ? gpuUsed : -1
+    gpuMemTotalMb = gpuPresent && isFinite(gpuTotal) && gpuTotal > 0 ? gpuTotal : 0
 
     // Jiffies are monotonic, but a suspend/resume or a counter wrap can still
     // hand back a non-positive window; skip those rather than paint a spike.
-    var totalDelta = cpuTotal - prevCpuTotal
-    var idleDelta = cpuIdle - prevCpuIdle
-    if (prevCpuTotal >= 0 && totalDelta > 0)
-      cpuPercent = Math.max(0, Math.min(100, (1 - idleDelta / totalDelta) * 100))
-    prevCpuTotal = cpuTotal
-    prevCpuIdle = cpuIdle
+    if (isFinite(cpuTotal) && isFinite(cpuIdle)) {
+      var totalDelta = cpuTotal - prevCpuTotal
+      var idleDelta = cpuIdle - prevCpuIdle
+      if (prevCpuTotal >= 0 && totalDelta > 0)
+        cpuPercent = Math.max(0, Math.min(100, (1 - idleDelta / totalDelta) * 100))
+      prevCpuTotal = cpuTotal
+      prevCpuIdle = cpuIdle
+    }
 
     // Byte counters are per-interface and reset when the link changes, so a
     // roam from wifi to ethernet starts a fresh baseline instead of reporting
     // the difference between two unrelated counters.
-    var elapsed = clock - prevClock
-    if (prevRx >= 0 && iface === prevInterface && elapsed > 0) {
-      rxRate = Math.max(0, (rx - prevRx) / elapsed)
-      txRate = Math.max(0, (tx - prevTx) / elapsed)
-    } else {
-      rxRate = -1
-      txRate = -1
+    if (isFinite(rx) && isFinite(tx) && isFinite(clock)) {
+      var elapsed = clock - prevClock
+      if (prevRx >= 0 && iface === prevInterface && elapsed > 0) {
+        rxRate = Math.max(0, (rx - prevRx) / elapsed)
+        txRate = Math.max(0, (tx - prevTx) / elapsed)
+      } else {
+        rxRate = -1
+        txRate = -1
+      }
+      prevRx = rx
+      prevTx = tx
+      prevClock = clock
+      prevInterface = iface
+      activeInterface = iface
     }
-    prevRx = rx
-    prevTx = tx
-    prevClock = clock
-    prevInterface = iface
-    activeInterface = iface
   }
 
   function formatPercent(value) {
-    return value < 0 ? "—" : Math.round(value) + "%"
+    return !isFinite(value) || value < 0 ? "—" : Math.round(value) + "%"
   }
 
   function formatBytes(bytes, unitSuffix) {
-    if (bytes < 0) return "—"
+    if (!isFinite(bytes) || bytes < 0) return "—"
     var units = ["B", "K", "M", "G", "T"]
     var value = bytes
     var i = 0
@@ -151,7 +185,7 @@ BarWidget {
   // board icon, which is a cell's worth of bar space back. Moved apart, it
   // labels itself with the memory glyph again.
   function formatLatency(ms) {
-    if (ms < 0) return "\u2014"
+    if (!isFinite(ms) || ms < 0) return "\u2014"
     if (ms >= 1000) return (ms / 1000).toFixed(1) + "s"
     return (ms < 10 ? ms.toFixed(1) : String(Math.round(ms))) + "ms"
   }
@@ -171,8 +205,8 @@ BarWidget {
     case "gpumem":
       if (!gpuPresent) return null
       return { icon: prevKey === "gpu" ? "" : "󰘚",
-               text: formatBytes(gpuMemUsedMb * 1024 * 1024), sample: "1023M",
-               alert: gpuMemTotalMb > 0 && (gpuMemUsedMb / gpuMemTotalMb) * 100 >= alertPercent }
+               text: formatBytes(gpuMemUsedMb < 0 ? -1 : gpuMemUsedMb * 1024 * 1024), sample: "1023M",
+               alert: gpuMemUsedMb >= 0 && gpuMemTotalMb > 0 && (gpuMemUsedMb / gpuMemTotalMb) * 100 >= alertPercent }
     case "down":
       return { icon: "󰇚", text: formatBytes(rxRate), sample: "1023M", alert: false }
     case "up":
@@ -209,7 +243,7 @@ BarWidget {
       + (memTotalKb > 0 ? "  (" + formatBytes(memUsedKb * 1024) + " / " + formatBytes(memTotalKb * 1024) + ")" : ""))
     if (gpuPresent) {
       lines.push("GPU " + formatPercent(gpuPercent))
-      lines.push("GPU memory " + formatBytes(gpuMemUsedMb * 1024 * 1024)
+      lines.push("GPU memory " + formatBytes(gpuMemUsedMb < 0 ? -1 : gpuMemUsedMb * 1024 * 1024)
         + (gpuMemTotalMb > 0 ? " / " + formatBytes(gpuMemTotalMb * 1024 * 1024) : ""))
     }
     var link = activeInterface === "" ? "no default route" : activeInterface
@@ -244,12 +278,22 @@ BarWidget {
 
   Process {
     id: latencyProbe
+    property int generation: 0
     command: ["bash", Qt.resolvedUrl("latency.sh").toString().replace(/^file:\/\//, ""), root.latencyTarget]
+    onRunningChanged: {
+      if (running) generation = root.latencyGeneration
+    }
     stdout: SplitParser {
       onRead: function (line) {
+        if (latencyProbe.generation !== root.latencyGeneration) return
         var ms = Number(String(line).trim())
-        root.latencyMs = isNaN(ms) ? -1 : ms
+        root.latencyMs = isFinite(ms) ? ms : -1
       }
+    }
+    onExited: {
+      if (!root.latencyStale) return
+      root.latencyStale = false
+      Qt.callLater(root.probeLatency)
     }
   }
 
@@ -261,7 +305,7 @@ BarWidget {
     onTriggered: root.probeLatency()
   }
 
-  IpcHandler {
+  ShellIpc {
     target: "io.github.ztrek7.system-metrics"
 
     function refresh(): void { root.broadcast("refresh") }
@@ -324,6 +368,7 @@ BarWidget {
 
           Text {
             id: icon
+            textFormat: Text.PlainText
             text: cell.modelData.icon
             color: root.iconColor
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
@@ -334,12 +379,13 @@ BarWidget {
 
             Behavior on color {
               enabled: !root.bar || root.bar.foregroundAnimationEnabled
-              ColorAnimation { duration: 160 }
+              ColorAnimation { duration: Style.duration(160) }
             }
           }
 
           Text {
             id: value
+            textFormat: Text.PlainText
             text: cell.modelData.text
             color: cell.modelData.alert ? root.alertColor : root.valueColor
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
@@ -355,7 +401,7 @@ BarWidget {
 
             Behavior on color {
               enabled: !root.bar || root.bar.foregroundAnimationEnabled
-              ColorAnimation { duration: 160 }
+              ColorAnimation { duration: Style.duration(160) }
             }
           }
         }

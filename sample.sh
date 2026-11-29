@@ -53,17 +53,21 @@ if [[ -n $iface && -r /sys/class/net/$iface/statistics/rx_bytes ]]; then
 fi
 
 gpuUtil=-1
-gpuUsed=0
+gpuUsed=-1
 gpuTotal=0
 if command -v nvidia-smi >/dev/null 2>&1; then
-  # "12, 317, 6144" -> three fields; comma and space both delimit.
-  IFS=', ' read -r util used total < <(nvidia-smi \
+  # "12, 317, 6144" -> three comma-delimited fields; strip spaces so values
+  # like "[Not Supported]" never split across output fields.
+  IFS=',' read -r util used total < <(nvidia-smi \
     --query-gpu=utilization.gpu,memory.used,memory.total \
     --format=csv,noheader,nounits 2>/dev/null)
-  if [[ -n ${util:-} && $util =~ ^[0-9]+$ ]]; then
+  util=${util//[[:space:]]/}
+  used=${used//[[:space:]]/}
+  total=${total//[[:space:]]/}
+  if [[ $util =~ ^[0-9]+$ ]]; then
     gpuUtil=$util
-    gpuUsed=${used:-0}
-    gpuTotal=${total:-0}
+    [[ $used =~ ^[0-9]+$ ]] && gpuUsed=$used
+    [[ $total =~ ^[0-9]+$ ]] && gpuTotal=$total
   fi
 fi
 
