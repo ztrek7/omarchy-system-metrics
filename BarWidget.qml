@@ -33,6 +33,9 @@ BarWidget {
     var raw = setting("items", defaultItems)
     return Array.isArray(raw) ? raw : defaultItems
   }
+  readonly property bool gpuEnabled: items.some(function (item) {
+    return ["gpu", "gpumem"].indexOf(String(item).toLowerCase()) !== -1
+  })
   readonly property int intervalMs: Math.max(500, Math.round(finiteSetting("interval", 2) * 1000))
   // Percentage at or above which a reading is painted in the bar's urgent
   // color. Rates have no natural ceiling, so they never alert.
@@ -80,7 +83,7 @@ BarWidget {
   property int latencyGeneration: 0
   property bool latencyStale: false
   property string activeInterface: ""
-  // Whether this machine has a GPU sample.sh can read at all. Until the first
+  // Whether the separate GPU probe returned a usable reading. Until the first
   // sample lands the GPU cells are laid out optimistically, so the bar does
   // not visibly shuffle a moment after login on the machines that do have one.
   property bool gpuPresent: true
@@ -94,7 +97,23 @@ BarWidget {
 
   function refresh() {
     if (!sampler.running) sampler.running = true
+    probeGpu()
     probeLatency()
+  }
+
+  function probeGpu() {
+    if (gpuEnabled && !gpuProbe.running) gpuProbe.running = true
+  }
+
+  function applyGpuSample(line) {
+    var fields = String(line).trim().split(/\s+/)
+    var utilization = Number(fields[0])
+    var used = Number(fields[1])
+    var total = Number(fields[2])
+    gpuPresent = fields.length === 3 && isFinite(utilization) && utilization >= 0
+    gpuPercent = gpuPresent ? utilization : -1
+    gpuMemUsedMb = gpuPresent && isFinite(used) && used >= 0 ? used : -1
+    gpuMemTotalMb = gpuPresent && isFinite(total) && total > 0 ? total : 0
   }
 
   function probeLatency() {
@@ -111,9 +130,6 @@ BarWidget {
     var memAvail = Number(f[3])
     var rx = Number(f[4])
     var tx = Number(f[5])
-    var gpuUtil = Number(f[6])
-    var gpuUsed = Number(f[7])
-    var gpuTotal = Number(f[8])
     var clock = Number(f[9])
     var iface = f[10] === "-" ? "" : f[10]
 
@@ -126,11 +142,6 @@ BarWidget {
       memUsedKb = 0
       memPercent = -1
     }
-
-    gpuPresent = isFinite(gpuUtil) && gpuUtil >= 0
-    gpuPercent = gpuPresent ? gpuUtil : -1
-    gpuMemUsedMb = gpuPresent && isFinite(gpuUsed) && gpuUsed >= 0 ? gpuUsed : -1
-    gpuMemTotalMb = gpuPresent && isFinite(gpuTotal) && gpuTotal > 0 ? gpuTotal : 0
 
     // Jiffies are monotonic, but a suspend/resume or a counter wrap can still
     // hand back a non-positive window; skip those rather than paint a spike.
@@ -274,6 +285,22 @@ BarWidget {
     onTriggered: {
       if (!sampler.running) sampler.running = true
     }
+  }
+
+  Process {
+    id: gpuProbe
+    command: ["bash", Qt.resolvedUrl("gpu.sh").toString().replace(/^file:\/\//, "")]
+    stdout: SplitParser {
+      onRead: function (line) { root.applyGpuSample(line) }
+    }
+  }
+
+  Timer {
+    interval: root.intervalMs
+    running: root.gpuEnabled
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.probeGpu()
   }
 
   Process {

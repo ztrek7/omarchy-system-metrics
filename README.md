@@ -18,11 +18,9 @@ omarchy plugin add https://github.com/ztrek7/omarchy-system-metrics --enable
 
 The default placement is the right side of the bar. Hover for detailed readings.
 Left-click opens **btop**; right-click opens **nvtop**, if those optional tools
-are installed. The plugin does not install them. To add them on Omarchy:
-
-```bash
-omarchy pkg add btop nvtop
-```
+are installed. Neither is required for a standard install, and the plugin
+does not install software. NVIDIA telemetry is optional and is polled
+separately so a slow GPU query does not interrupt the other readings.
 
 ## Configure
 

@@ -3,13 +3,11 @@
 # space-separated line. Counters are emitted raw; the widget differences
 # consecutive samples into rates and percentages.
 #
-# Everything but the GPU read is a builtin read of /proc or /sys, so a tick
-# costs one fork for nvidia-smi rather than a pipeline per metric.
-#
+# Only builtin reads of /proc and /sys. Optional GPU telemetry runs separately.
 # Fields: cpuTotal cpuIdle memTotalKb memAvailKb rxBytes txBytes
-#         gpuUtil gpuMemUsedMb gpuMemTotalMb clockSeconds iface
-# gpuUtil is -1 when there is no NVIDIA GPU to ask; iface is "-" when no
-# default route exists, in which case the byte counters are 0.
+#         reserved reserved reserved clockSeconds iface
+# Preserve the former GPU slots for consumers of the 11-field format.
+# iface is "-" when no default route exists; the byte counters then are 0.
 
 set -uo pipefail
 
@@ -52,25 +50,6 @@ if [[ -n $iface && -r /sys/class/net/$iface/statistics/rx_bytes ]]; then
   read -r tx <"/sys/class/net/$iface/statistics/tx_bytes"
 fi
 
-gpuUtil=-1
-gpuUsed=-1
-gpuTotal=0
-if command -v nvidia-smi >/dev/null 2>&1; then
-  # "12, 317, 6144" -> three comma-delimited fields; strip spaces so values
-  # like "[Not Supported]" never split across output fields.
-  IFS=',' read -r util used total < <(nvidia-smi \
-    --query-gpu=utilization.gpu,memory.used,memory.total \
-    --format=csv,noheader,nounits 2>/dev/null)
-  util=${util//[[:space:]]/}
-  used=${used//[[:space:]]/}
-  total=${total//[[:space:]]/}
-  if [[ $util =~ ^[0-9]+$ ]]; then
-    gpuUtil=$util
-    [[ $used =~ ^[0-9]+$ ]] && gpuUsed=$used
-    [[ $total =~ ^[0-9]+$ ]] && gpuTotal=$total
-  fi
-fi
-
-printf '%s %s %s %s %s %s %s %s %s %s %s\n' \
+printf '%s %s %s %s %s %s -1 -1 0 %s %s\n' \
   "$cpuTotal" "$cpuIdle" "$memTotal" "$memAvail" "$rx" "$tx" \
-  "$gpuUtil" "$gpuUsed" "$gpuTotal" "${EPOCHREALTIME/,/.}" "${iface:--}"
+  "${EPOCHREALTIME/,/.}" "${iface:--}"
