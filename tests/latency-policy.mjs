@@ -28,8 +28,9 @@ const context = {
 vm.runInNewContext(`const latencyEnabled = ${enabled}; ${probe}; probeLatency();`, context);
 assert.equal(starts, 0, "An active probe must not be started again");
 
-// Omarchy 4.5 compliance checks: PlainText on Text elements, Style.duration on
-// animations, and ShellIpc for fast socket IPC.
+// Omarchy 4.5/4.6 compliance checks: PlainText on Text elements, Style.duration
+// on animations, ShellIpc for fast socket IPC, and qualified Commons.Color so
+// Qt 6.12's QtQuick.Color type does not shadow it.
 const textBlocks = [...source.matchAll(/\bText\s*\{[\s\S]*?\n          \}/g)].map((m) => m[0]);
 assert.ok(textBlocks.length >= 2, "Expected icon and value Text elements");
 for (const block of textBlocks) {
@@ -38,6 +39,8 @@ for (const block of textBlocks) {
 assert.doesNotMatch(source, /\bduration:\s*\d+/, "Animation durations must go through Style.duration(...)");
 assert.match(source, /\bShellIpc\s*\{/, "Widget should use ShellIpc");
 assert.doesNotMatch(source, /\bIpcHandler\s*\{/, "Widget should not use raw IpcHandler");
+assert.match(source, /^import qs\.Commons as Commons$/m, "Widget must import qs.Commons as Commons");
+assert.doesNotMatch(source, /(?<![.\w])Color\./, "Use Commons.Color.* so Qt 6.12 QtQuick.Color does not shadow Color");
 
 // Initial gpumem state must be unset (-1) so it renders a dash before first sample.
 assert.match(source, /property real gpuMemUsedMb:\s*-1\b/);
