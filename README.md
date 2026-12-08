@@ -1,6 +1,6 @@
 # System Metrics for Omarchy
 
-A compact bar widget for CPU, RAM, NVIDIA GPU usage and memory, network
+A compact bar widget for CPU, RAM, NVIDIA/AMD GPU usage and memory, network
 throughput, and latency. It follows your Omarchy theme and supports horizontal
 and vertical bars.
 
@@ -19,8 +19,8 @@ omarchy plugin add https://github.com/ztrek7/omarchy-system-metrics --enable
 The default placement is the right side of the bar. Hover for detailed readings.
 Left-click opens **btop**; right-click opens **nvtop**, if those optional tools
 are installed. Neither is required for a standard install, and the plugin
-does not install software. NVIDIA telemetry is optional and is polled
-separately so a slow GPU query does not interrupt the other readings.
+does not install software. GPU telemetry is optional and is polled separately so
+a slow GPU query does not interrupt the other readings.
 
 ## Configure
 
@@ -50,9 +50,11 @@ See the [configuration reference](docs/REFERENCE.md#configuration) for every set
 
 ## Limits and privacy
 
-**GPU readings are NVIDIA-only**, using optional `nvidia-smi`; only the first GPU
-is shown. AMD and Intel GPU readings are not implemented. Unavailable GPU cells
-are hidden. Polling can wake a discrete GPU.
+**GPU readings support NVIDIA and AMD GPUs.** NVIDIA uses optional `nvidia-smi`
+and reports the first GPU. When NVIDIA is unavailable, AMD (`amdgpu`) falls back
+to kernel sysfs counters with no extra tools; with multiple AMD GPUs it reports
+the highest utilization and summed VRAM. Intel GPU readings are not implemented.
+Unavailable GPU cells are hidden. Polling can wake a discrete GPU.
 
 **Latency is ping, not DNS lookup time or a DNS health check.** By default, each
 widget sends one ICMP echo request to a configured DNS server every **five seconds**.

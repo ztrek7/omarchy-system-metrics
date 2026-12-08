@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "io.github.ztrek7.system-metrics",
   "name": "System Metrics",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "author": "ztrek7",
-  "description": "CPU, RAM, NVIDIA GPU, network throughput, and configurable latency in the Omarchy bar",
+  "description": "CPU, RAM, NVIDIA/AMD GPU, network throughput, and configurable latency in the Omarchy bar",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "System Metrics",
-    "description": "CPU, RAM, NVIDIA GPU, network throughput, and configurable latency in the Omarchy bar",
+    "description": "CPU, RAM, NVIDIA/AMD GPU, network throughput, and configurable latency in the Omarchy bar",
     "category": "System",
     "allowMultiple": true,
     "defaultSection": "right"

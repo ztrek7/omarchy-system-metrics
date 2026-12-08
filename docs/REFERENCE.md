@@ -52,9 +52,11 @@ reclaimable memory in the available figure. Hover for the detailed readings.
 - `ping` from `iputils` for latency; a failed or unavailable probe shows a dash.
 - `awk` for systemd-resolved status parsing, and `timeout` from coreutils.
   `resolvectl` is needed when `/etc/resolv.conf` uses systemd-resolved's stub.
-- Optional `nvidia-smi` for GPU readings. Only the first NVIDIA GPU is shown;
-  AMD and Intel GPU readings are not implemented. GPU cells disappear when
-  utilization cannot be read. Polling may wake a discrete GPU.
+- Optional GPU readings: NVIDIA via `nvidia-smi` (first GPU), with fallback to
+  AMD `amdgpu` sysfs counters (highest utilization and summed VRAM across
+  multiple AMD GPUs, no extra tools required). Intel GPU readings are not
+  implemented. GPU cells disappear when utilization cannot be read. Polling may
+  wake a discrete GPU.
 - Optional `btop` and `nvtop` for the click actions.
 
 The plugin does not install packages. On Omarchy, optional tools can be
@@ -82,12 +84,12 @@ Set an explicit target if you want to monitor a particular server instead.
 
 ## Data sources
 
-The scripts read CPU and memory counters from `/proc`, network counters from
-`/sys`, local DNS configuration from `/etc/resolv.conf` and, when needed,
-`resolvectl status`, and optional NVIDIA readings through `nvidia-smi`. They do not read
-credentials, browser profiles, clipboard contents, or personal documents.
-Click actions launch local monitoring tools through Omarchy. The plugin
-itself does not modify user configuration or require root.
+The scripts read CPU and memory counters from `/proc`, network and AMD GPU
+counters from `/sys`, local DNS configuration from `/etc/resolv.conf` and, when
+needed, `resolvectl status`, and optional NVIDIA readings through `nvidia-smi`.
+They do not read credentials, browser profiles, clipboard contents, or personal
+documents. Click actions launch local monitoring tools through Omarchy. The
+plugin itself does not modify user configuration or require root.
 
 Like other Omarchy plugins, this code runs with your desktop user's
 permissions. Review source changes before installing or updating.
@@ -99,7 +101,7 @@ The tests use a fake `ping` and do not send network requests.
 
 ```bash
 omarchy plugin validate .
-bash -n sample.sh latency.sh
+bash -n sample.sh gpu.sh latency.sh
 python3 -m unittest discover -s tests
 node tests/latency-policy.mjs
 ```

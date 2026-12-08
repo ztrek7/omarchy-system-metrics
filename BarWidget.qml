@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Live system metrics on the bar: CPU, memory, GPU, GPU memory, and network
@@ -240,8 +241,8 @@ BarWidget {
     return out
   }
 
-  readonly property color valueColor: bar ? bar.barForeground : Color.bar.text
-  readonly property color alertColor: bar ? bar.urgent : Color.bar.active
+  readonly property color valueColor: bar ? bar.barForeground : Commons.Color.bar.text
+  readonly property color alertColor: bar ? bar.urgent : Commons.Color.bar.active
   // Icons sit behind their numbers so a glance lands on the reading. Derived
   // from the live foreground rather than a fixed grey, so it stays legible on
   // a light theme.
