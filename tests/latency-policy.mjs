@@ -15,9 +15,16 @@ for (const [items, expected] of [
   [["latency"], true],
   [["PING"], true],
 ]) {
-  const context = { items, latencyProbe: { running: false } };
+  const context = {
+    items, latencyProbe: { running: false }, scriptPath: name => "/plugin/" + name,
+    latencyTarget: "router.example", latencyGeneration: 2,
+  };
   vm.runInNewContext(`const latencyEnabled = ${enabled}; ${probe}; probeLatency();`, context);
   assert.equal(context.latencyProbe.running, expected, JSON.stringify(items));
+  if (expected) {
+    assert.deepEqual(Array.from(context.latencyProbe.command), ["bash", "/plugin/latency.sh", "router.example"]);
+    assert.equal(context.latencyProbe.generation, 2);
+  }
 }
 
 let starts = 0;
@@ -99,6 +106,23 @@ const targetChangeBody = source.match(/onLatencyTargetChanged:\s*\{([\s\S]*?\n  
 const readHandler = source.match(/id:\s*latencyProbe[\s\S]*?onRead:\s*function \(line\)\s*\{([\s\S]*?\n      )\}/)?.[1];
 assert.ok(targetChangeBody && readHandler, "Expected target-change and latency onRead handlers");
 
+// During construction a target-change signal or a startup tick can arrive
+// before the widget receives its final items. Both must consult the settled
+// settings before starting any network traffic.
+const latencyTick = source.match(/running: root\.latencyEnabled[\s\S]*?onTriggered: ([^\n]+)/)[1];
+for (const handler of [targetChangeBody, latencyTick]) {
+  const queued = [];
+  const startup = {
+    latencyEnabled: true, latencyProbe: { running: false }, latencyGeneration: 0,
+    latencyTarget: "dns", scriptPath: name => name, Qt: { callLater: fn => queued.push(fn) },
+  };
+  startup.root = startup;
+  vm.runInNewContext(probe + "\n" + handler, startup);
+  startup.latencyEnabled = false;
+  for (const fn of queued) fn();
+  assert.equal(startup.latencyProbe.running, false);
+}
+
 const staleState = vm.runInNewContext(`
   const root = {
     latencyMs: 12.5,
@@ -130,4 +154,32 @@ assert.equal(staleState.afterFresh, 4.2);
 assert.equal(staleState.staleFlag, true);
 assert.equal(staleState.probed, 0);
 
-console.log("Latency probe policy: passed");
+// Feed raw sampler lines through the widget, including loss and recovery
+// of the same interface and a CPU counter reset.
+const applySample = source.match(/function applySample\(line\) \{[\s\S]*?\n  \}/)[0];
+const readings = vm.createContext({
+  prevCpuTotal: -1, prevCpuIdle: 0, prevRx: -1, prevTx: 0,
+  prevClock: 0, prevInterface: "", cpuPercent: -1,
+});
+vm.runInContext(applySample, readings);
+function sample(cpu, idle, rx, tx, clock, iface) {
+  readings.applySample([cpu, idle, 100, 60, rx, tx, -1, -1, 0, clock, iface].join(" "));
+  return [readings.cpuPercent, readings.rxRate, readings.txRate];
+}
+assert.deepEqual(sample(100, 80, 500, 400, 1, "eth0"), [-1, -1, -1]);
+assert.deepEqual(sample(200, 130, 700, 500, 3, "eth0"), [50, 100, 50]);
+assert.deepEqual(sample(10, 5, 0, 0, 4, "-"), [-1, -1, -1]);
+assert.deepEqual(sample(20, 10, 0, 0, 5, "-"), [50, -1, -1]);
+assert.deepEqual(sample(30, 15, 3000, 2000, 6, "eth0"), [50, -1, -1]);
+assert.deepEqual(sample(40, 20, 30, 20, 7, "eth0"), [50, -1, -1]);
+assert.deepEqual(sample(50, 25, 90, 80, 9, "eth0"), [50, 30, 30]);
+
+// Both interval bindings must fit QML's signed 32-bit timer property.
+for (const [property, minimum] of [["intervalMs", 500], ["latencyIntervalMs", 1000]]) {
+  const expr = source.match(new RegExp("readonly property int " + property + ": (.*)"))[1];
+  for (const [seconds, expected] of [[0, minimum], [2.5, 2500], [4294967.296, 2147483647]]) {
+    assert.equal(vm.runInNewContext(expr, { finiteSetting: () => seconds }), expected);
+  }
+}
+
+console.log("Widget sampling and latency checks passed");

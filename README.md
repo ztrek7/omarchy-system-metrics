@@ -10,7 +10,7 @@ and vertical bars.
 
 ## Install
 
-Requires Omarchy 4.x with its Quickshell-based shell.
+Requires Omarchy 4.5 or newer with its Quickshell-based shell.
 
 ```bash
 omarchy plugin add https://github.com/ztrek7/omarchy-system-metrics --enable

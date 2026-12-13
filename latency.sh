@@ -54,7 +54,7 @@ dns_target() {
       # Query only when resolv.conf actually delegates to resolved. A
       # separately configured static resolver must take precedence.
       local status
-      if status=$(timeout 2 resolvectl --no-pager status 2>/dev/null); then
+      if status=$(timeout --kill-after=1s 2s resolvectl --no-pager status 2>/dev/null); then
         printf '%s\n' "$status" | dns_from_status
       fi
     elif [[ $server != 127.* && $server != ::1 && $server != 0.0.0.0 && $server != :: ]]; then
@@ -76,8 +76,8 @@ main() {
   if [[ $target == gateway ]]; then
     target=""
     best=""
-    while read -r _ dest gw _ _ _ metric _; do
-      [[ $dest == 00000000 && $gw != 00000000 ]] || continue
+    while read -r _ dest gw _ _ _ metric mask _; do
+      [[ $dest == 00000000 && $mask == 00000000 && $gw != 00000000 ]] || continue
       if [[ -z $best || $metric -lt $best ]]; then
         best=$metric
         # /proc/net/route holds the gateway as a little-endian hex word.
@@ -92,7 +92,9 @@ main() {
   fi
 
   # -q prints only the summary; the average of a single probe is that probe.
-  if ! summary=$(ping -n -q -c 1 -W 1 -- "$target" 2>/dev/null); then
+  # ping's reply timeout starts after name resolution. Bound the complete
+  # command so an unresponsive resolver cannot hold the widget's probe slot.
+  if ! summary=$(timeout --kill-after=1s 3s ping -n -q -c 1 -W 1 -- "$target" 2>/dev/null); then
     echo -1
     exit 0
   fi

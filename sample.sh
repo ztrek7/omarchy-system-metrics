@@ -7,7 +7,7 @@
 # Fields: cpuTotal cpuIdle memTotalKb memAvailKb rxBytes txBytes
 #         reserved reserved reserved clockSeconds iface
 # Preserve the former GPU slots for consumers of the 11-field format.
-# iface is "-" when no default route exists; the byte counters then are 0.
+# iface is "-" when no counters are available; the byte counters then are 0.
 
 set -uo pipefail
 
@@ -18,8 +18,8 @@ iface="${1-}"
 # traffic a user thinks of as "the network" actually leaves by.
 if [[ -z $iface ]]; then
   best=""
-  while read -r dev dest _ _ _ _ metric _; do
-    [[ $dest == 00000000 ]] || continue
+  while read -r dev dest _ _ _ _ metric mask _; do
+    [[ $dest == 00000000 && $mask == 00000000 ]] || continue
     if [[ -z $best || $metric -lt $best ]]; then
       best=$metric
       iface=$dev
@@ -43,11 +43,12 @@ while read -r key value _; do
   esac
 done </proc/meminfo
 
-rx=0
-tx=0
-if [[ -n $iface && -r /sys/class/net/$iface/statistics/rx_bytes ]]; then
-  read -r rx <"/sys/class/net/$iface/statistics/rx_bytes"
-  read -r tx <"/sys/class/net/$iface/statistics/tx_bytes"
+if [[ -z $iface || $iface == */* || $iface == *[[:space:]]* ]] ||
+   ! read -r rx 2>/dev/null <"/sys/class/net/$iface/statistics/rx_bytes" ||
+   ! read -r tx 2>/dev/null <"/sys/class/net/$iface/statistics/tx_bytes"; then
+  iface=""
+  rx=0
+  tx=0
 fi
 
 printf '%s %s %s %s %s %s -1 -1 0 %s %s\n' \

@@ -37,7 +37,7 @@ BarWidget {
   readonly property bool gpuEnabled: items.some(function (item) {
     return ["gpu", "gpumem"].indexOf(String(item).toLowerCase()) !== -1
   })
-  readonly property int intervalMs: Math.max(500, Math.round(finiteSetting("interval", 2) * 1000))
+  readonly property int intervalMs: Math.min(2147483647, Math.max(500, Math.round(finiteSetting("interval", 2) * 1000)))
   // Percentage at or above which a reading is painted in the bar's urgent
   // color. Rates have no natural ceiling, so they never alert.
   readonly property real alertPercent: finiteSetting("alertPercent", 90)
@@ -56,7 +56,7 @@ BarWidget {
   readonly property bool latencyEnabled: items.some(function (item) {
     return ["ping", "latency"].indexOf(String(item).toLowerCase()) !== -1
   })
-  readonly property int latencyIntervalMs: Math.max(1000, Math.round(finiteSetting("latencyInterval", 5) * 1000))
+  readonly property int latencyIntervalMs: Math.min(2147483647, Math.max(1000, Math.round(finiteSetting("latencyInterval", 5) * 1000)))
   readonly property real latencyAlertMs: finiteSetting("latencyAlertMs", 150)
 
   // Previous sample, held to difference against. -1 marks "no sample yet",
@@ -93,11 +93,11 @@ BarWidget {
     latencyGeneration++
     latencyMs = -1
     if (latencyProbe.running) latencyStale = true
-    else probeLatency()
+    else Qt.callLater(root.probeLatency)
   }
 
   function refresh() {
-    if (!sampler.running) sampler.running = true
+    if (cells.length > 0 && !sampler.running) sampler.running = true
     probeGpu()
     probeLatency()
   }
@@ -118,7 +118,10 @@ BarWidget {
   }
 
   function probeLatency() {
-    if (latencyEnabled && !latencyProbe.running) latencyProbe.running = true
+    if (!latencyEnabled || latencyProbe.running) return
+    latencyProbe.command = ["bash", scriptPath("latency.sh"), latencyTarget]
+    latencyProbe.generation = latencyGeneration
+    latencyProbe.running = true
   }
 
   function applySample(line) {
@@ -149,8 +152,8 @@ BarWidget {
     if (isFinite(cpuTotal) && isFinite(cpuIdle)) {
       var totalDelta = cpuTotal - prevCpuTotal
       var idleDelta = cpuIdle - prevCpuIdle
-      if (prevCpuTotal >= 0 && totalDelta > 0)
-        cpuPercent = Math.max(0, Math.min(100, (1 - idleDelta / totalDelta) * 100))
+      cpuPercent = prevCpuTotal >= 0 && totalDelta > 0 && idleDelta >= 0 && idleDelta <= totalDelta
+        ? (1 - idleDelta / totalDelta) * 100 : -1
       prevCpuTotal = cpuTotal
       prevCpuIdle = cpuIdle
     }
@@ -160,9 +163,9 @@ BarWidget {
     // the difference between two unrelated counters.
     if (isFinite(rx) && isFinite(tx) && isFinite(clock)) {
       var elapsed = clock - prevClock
-      if (prevRx >= 0 && iface === prevInterface && elapsed > 0) {
-        rxRate = Math.max(0, (rx - prevRx) / elapsed)
-        txRate = Math.max(0, (tx - prevTx) / elapsed)
+      if (iface !== "" && iface === prevInterface && prevRx >= 0 && rx >= prevRx && tx >= prevTx && elapsed > 0) {
+        rxRate = (rx - prevRx) / elapsed
+        txRate = (tx - prevTx) / elapsed
       } else {
         rxRate = -1
         txRate = -1
@@ -253,12 +256,12 @@ BarWidget {
     lines.push("CPU " + formatPercent(cpuPercent))
     lines.push("Memory " + formatPercent(memPercent)
       + (memTotalKb > 0 ? "  (" + formatBytes(memUsedKb * 1024) + " / " + formatBytes(memTotalKb * 1024) + ")" : ""))
-    if (gpuPresent) {
+    if (gpuEnabled && gpuPresent) {
       lines.push("GPU " + formatPercent(gpuPercent))
       lines.push("GPU memory " + formatBytes(gpuMemUsedMb < 0 ? -1 : gpuMemUsedMb * 1024 * 1024)
         + (gpuMemTotalMb > 0 ? " / " + formatBytes(gpuMemTotalMb * 1024 * 1024) : ""))
     }
-    var link = activeInterface === "" ? "no default route" : activeInterface
+    var link = activeInterface || (configuredInterface ? configuredInterface + " unavailable" : "no default route")
     lines.push("Down " + formatBytes(rxRate, "/s") + "   Up " + formatBytes(txRate, "/s") + "   (" + link + ")")
     if (latencyEnabled)
       lines.push("Ping " + (latencyMs < 0 ? "unavailable" : formatLatency(latencyMs))
@@ -270,9 +273,13 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
+  function scriptPath(name) {
+    return decodeURIComponent(Qt.resolvedUrl(name).toString().replace(/^file:\/\//, ""))
+  }
+
   Process {
     id: sampler
-    command: ["bash", Qt.resolvedUrl("sample.sh").toString().replace(/^file:\/\//, ""), root.configuredInterface]
+    command: ["bash", root.scriptPath("sample.sh"), root.configuredInterface]
     stdout: SplitParser {
       onRead: function (line) { root.applySample(line) }
     }
@@ -280,7 +287,7 @@ BarWidget {
 
   Timer {
     interval: root.intervalMs
-    running: true
+    running: root.cells.length > 0
     repeat: true
     triggeredOnStart: true
     onTriggered: {
@@ -290,7 +297,7 @@ BarWidget {
 
   Process {
     id: gpuProbe
-    command: ["bash", Qt.resolvedUrl("gpu.sh").toString().replace(/^file:\/\//, "")]
+    command: ["bash", root.scriptPath("gpu.sh")]
     stdout: SplitParser {
       onRead: function (line) { root.applyGpuSample(line) }
     }
@@ -307,10 +314,6 @@ BarWidget {
   Process {
     id: latencyProbe
     property int generation: 0
-    command: ["bash", Qt.resolvedUrl("latency.sh").toString().replace(/^file:\/\//, ""), root.latencyTarget]
-    onRunningChanged: {
-      if (running) generation = root.latencyGeneration
-    }
     stdout: SplitParser {
       onRead: function (line) {
         if (latencyProbe.generation !== root.latencyGeneration) return
@@ -330,7 +333,8 @@ BarWidget {
     running: root.latencyEnabled
     repeat: true
     triggeredOnStart: true
-    onTriggered: root.probeLatency()
+    // Let all settings bindings settle before choosing the target and starting.
+    onTriggered: Qt.callLater(root.probeLatency)
   }
 
   ShellIpc {

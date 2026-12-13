@@ -52,6 +52,18 @@ class LatencyTests(unittest.TestCase):
         value, _ = self.probe("192.0.2.1", "100% packet loss", exit_code=1)
         self.assertEqual(value, "-1")
 
+    def test_stalled_ping_exits_so_the_next_probe_can_run(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ping = Path(temporary) / "ping"
+            ping.write_text("#!/bin/bash\nexec sleep 30\n")
+            ping.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(ROOT / "latency.sh"), "host.example"],
+                env=dict(os.environ, PATH=temporary + os.pathsep + os.environ["PATH"]),
+                capture_output=True, text=True, timeout=6, check=True,
+            )
+            self.assertEqual(result.stdout.strip(), "-1")
+
     def test_unparseable_response(self):
         value, _ = self.probe("192.0.2.1", "unexpected response")
         self.assertEqual(value, "-1")

@@ -74,6 +74,11 @@ class SampleTests(unittest.TestCase):
     def test_core_without_nvidia(self):
         self.check_core(self.run_script("sample.sh", "lo"))
 
+    def test_missing_interface_uses_no_link_marker(self):
+        fields = self.run_script("sample.sh", "missing-interface")
+        self.assertEqual(fields[4:6], ["0", "0"])
+        self.assertEqual(fields[10:], ["-"])
+
     def test_numeric_first_gpu(self):
         self.fake_nvidia("12, 317, 6144\n20, 512, 8192")
         self.assertEqual(self.run_script("gpu.sh"), ["12", "317", "6144"])
@@ -117,6 +122,11 @@ class SampleTests(unittest.TestCase):
         result = self.run_script_raw("gpu.sh")
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.stdout.strip().split(), ["50", "1024", "0"])
+
+    def test_amd_missing_used_counter_suppresses_combined_percentage(self):
+        self.fake_drm_card("card0", busy=30, vram_used=100 * 1048576, vram_total=100 * 1048576)
+        self.fake_drm_card("card1", busy=10, vram_total=900 * 1048576)
+        self.assertEqual(self.run_script("gpu.sh"), ["30", "100", "0"])
 
     def test_amd_ignores_malformed_sysfs_values(self):
         self.fake_drm_card("card0", busy="garbage$(id)", vram_used="bad", vram_total="bad")
