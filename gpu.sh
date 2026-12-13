@@ -53,6 +53,8 @@ for card in "$drm_dir"/card[0-9]*; do
     else
       amd_total_complete=0
     fi
+  else
+    amd_total_complete=0
   fi
 done
 if (( amd_util >= 0 )); then

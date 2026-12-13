@@ -24,11 +24,11 @@ automatically.
 | Setting | Meaning |
 | --- | --- |
 | `items` | Metrics to show, in order. Remove an entry to hide it. `latency` is an alias for `ping`. |
-| `interval` | Seconds between counter samples, minimum 0.5. |
+| `interval` | Seconds between counter samples, minimum 0.5 and maximum about 24.9 days. |
 | `alertPercent` | CPU, RAM, GPU, or GPU-memory percentage that triggers the alert color. |
 | `interface` | Network interface name; empty follows the lowest-metric IPv4 default route. |
 | `latencyTarget` | `dns` (default) for a configured DNS server, `gateway` for the IPv4 default gateway, or an explicit IP address/hostname. |
-| `latencyInterval` | Seconds between latency probes, minimum 1. |
+| `latencyInterval` | Seconds between latency probes, minimum 1 and maximum about 24.9 days. |
 | `latencyAlertMs` | Round-trip time that triggers the alert color. An unanswered probe also alerts. |
 
 The default `dns` target is discovered again before each probe, so changes
@@ -42,20 +42,24 @@ running probe may finish after the setting changes.
 
 Rates use binary units: `K` is 1,024 bytes and `M` is 1,048,576 bytes. The
 bar shows bytes per second for upload/download; the tooltip adds `/s`.
+Unavailable interface counters show a dash. After an interface change or a
+counter reset, rates resume once two comparable samples are available.
 RAM usage is total minus Linux's available-memory estimate, including
 reclaimable memory in the available figure. Hover for the detailed readings.
 
 ## Dependencies and network discovery
 
 - Bash 5+ and readable Linux `/proc` and `/sys` counters.
-- Omarchy 4.x, Quickshell, and the shell's usual icon font and UI modules.
+- Omarchy 4.5 or newer, Quickshell, and the shell's usual icon font and UI modules.
 - `ping` from `iputils` for latency; a failed or unavailable probe shows a dash.
 - `awk` for systemd-resolved status parsing, and `timeout` from coreutils.
   `resolvectl` is needed when `/etc/resolv.conf` uses systemd-resolved's stub.
 - Optional GPU readings: NVIDIA via `nvidia-smi` (first GPU), with fallback to
   AMD `amdgpu` sysfs counters (highest utilization and summed VRAM across
   multiple AMD GPUs, no extra tools required). Intel GPU readings are not
-  implemented. GPU cells disappear when utilization cannot be read. Polling may
+  implemented. If an AMD card reporting utilization lacks a VRAM counter,
+  the widget sums available usage and omits the combined capacity and alert.
+  GPU cells disappear when utilization cannot be read. Polling may
   wake a discrete GPU.
 - Optional `btop` and `nvtop` for the click actions.
 
@@ -101,7 +105,7 @@ The tests use a fake `ping` and do not send network requests.
 
 ```bash
 omarchy plugin validate .
-bash -n sample.sh gpu.sh latency.sh
+for script in sample.sh gpu.sh latency.sh; do bash -n "$script" || exit 1; done
 python3 -m unittest discover -s tests
 node tests/latency-policy.mjs
 ```
